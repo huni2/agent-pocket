@@ -4,3 +4,30 @@
 @media(max-width:850px){.site-header{height:82px}.site-nav{gap:17px}.hero{grid-template-columns:1fr;gap:34px;padding-top:56px}.hero-aside{max-width:100%;padding-top:5px}.hero-aside ol{display:flex;gap:25px;flex-wrap:wrap}.hero-aside li{padding-bottom:0}.section-heading{grid-template-columns:1fr;gap:20px}.scope-section{gap:27px;padding:32px}.flow-item{padding-right:18px}.bottom-cta h2{font-size:24px}.mock-desktop main{padding:25px 20px}.mock-desktop .conversation{height:490px}}
 @media(max-width:560px){.landing main{padding:0 20px}.site-header{padding:0 20px;gap:12px}.site-brand{font-size:13px;gap:9px}.site-nav a:not(.nav-demo){display:none}.site-nav .nav-demo{font-size:11px;padding:6px 10px}.hero{padding:44px 0 35px;gap:26px}.landing h1{font-size:37px;line-height:1.45;letter-spacing:-1.2px}.hero-summary{font-size:13px}.hero-kicker{font-size:9px;letter-spacing:1.7px}.hero-aside ol{display:block}.hero-aside li{padding:7px 0}.preview-meta{font-size:9px}.preview-bottom{padding:13px;align-items:flex-start}.preview-bottom>span{font-size:9px;max-width:68%}.preview-bottom a{font-size:10px}.preview-stage{min-height:0}.flow-section{padding:42px 0}.landing .section-heading h2{font-size:25px}.flow-grid{grid-template-columns:1fr}.flow-item,.flow-item+ .flow-item{border-left:0;padding:23px 0;border-bottom:1px solid var(--rule)}.flow-item:last-child{border-bottom:0}.flow-item h3{margin-top:10px;font-size:16px}.flow-item p{max-width:none}.scope-section{grid-template-columns:1fr;padding:25px 22px;margin-bottom:43px}.scope-section h2{font-size:23px}.bottom-cta{display:block;padding-bottom:42px}.bottom-cta .action-primary{margin-top:23px}.site-footer{padding:22px 20px;display:block}.site-footer>div{margin-top:10px}.mock-desktop .composer textarea{font-size:16px}.mock-desktop h1{font-size:22px}.mock-desktop .metrics article{padding:12px}.mock-desktop .demo-notice{font-size:10px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+/* Readable metadata and consistent focus in every theme. */
+:root .mock-desktop{--muted:#526176;--accent-ink:var(--accent);--focus:#3864c3}
+:root[data-theme=dark] .mock-desktop{--muted:#b4bfd0;--accent-soft:#2b3953;--accent-ink:#b5caff;--focus:#b5caff}
+:root[data-accent=teal] .mock-desktop{--accent:#146c65}
+:root[data-accent=plum] .mock-desktop{--accent:#70488f}
+:root[data-theme=dark][data-accent=teal] .mock-desktop{--accent-ink:#8fe0d6}
+:root[data-theme=dark][data-accent=plum] .mock-desktop{--accent-ink:#dec3f4}
+.mock-desktop .demo-notice strong,.mock-desktop .nav-item.selected,.mock-desktop .text-button,.mock-desktop .metric-label,.mock-desktop .task-icon,.mock-desktop .task-avatar,.mock-desktop .voice-preview,.mock-desktop .segmented button[aria-pressed=true]{color:var(--accent-ink)}
+.mock-desktop .speaker,.mock-desktop .subtle,.mock-desktop .task-copy small,.mock-desktop .task-chip,.mock-desktop .metrics small,.mock-desktop .conversation-header p,.mock-desktop .composer-foot,.mock-desktop .window-footer,.mock-desktop .sidebar footer{font-size:12px;line-height:1.65}
+.mock-desktop .conversation-header p{overflow-wrap:anywhere}
+.mock-desktop .choice{font-size:13px;min-height:44px}
+.mock-desktop .text-button{min-height:40px;display:inline-flex;align-items:center}
+.mock-desktop .composer-foot .text-button,.mock-desktop .voice-preview .text-button,.mock-desktop .sidebar footer .text-button{font-size:13px}
+.mock-desktop .composer-foot{flex-wrap:wrap}
+.mock-desktop button:focus-visible,.mock-desktop a:focus-visible,.mock-desktop input:focus-visible,.mock-desktop select:focus-visible,.mock-desktop .composer textarea:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.landing{--quiet:#526176}
+.hero-summary,.hero-footnote,.hero-aside li,.preview-meta,.preview-bottom,.preview-section>p,.section-heading p,.flow-item p,.scope-section p,.scope-list span,.bottom-cta p,.site-footer{color:#526176}
+.hero-aside li>span,.flow-index{color:#596474}
+.site-footer a{color:#3d5578}
+.hero-footnote,.preview-meta,.preview-bottom,.preview-bottom>span,.preview-section>p,.flow-item .flow-detail,.scope-list span,.site-footer{font-size:12px}
+@media(max-width:650px){
+  .mock-desktop .sidebar footer{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 5px 0}
+  .mock-desktop .sidebar footer>span{display:none}
+  .mock-desktop .sidebar footer .text-button{min-height:44px;padding:8px 4px}
+}
+@media(max-width:560px){.scope-list li{flex-wrap:wrap;gap:4px 12px}.scope-list span{white-space:normal}}
