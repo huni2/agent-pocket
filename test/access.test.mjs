@@ -4,12 +4,29 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AccessControl } from '../src/access.mjs';
-import { createPocketServer } from '../src/server.mjs';
+import { createPocketServer, reservePocketPort } from '../src/server.mjs';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createDesktop } from '../src/desktop.mjs';
 import { SessionStore } from '../src/sessions.mjs';
 import { verificationCredentials } from '../src/verification-provider.mjs';
 import http from 'node:http';
 const origin = 'https://phone.example.com';
+test('startup owns the port before initialization and reuses the same listener for the protected app',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'pocket-startup-')),bootstrap=await reservePocketPort(0);let app;
+  t.after(async()=>{if(app)await app.close();else if(bootstrap.listening)await new Promise(resolve=>bootstrap.close(resolve));rmSync(dir,{recursive:true});});
+  const port=bootstrap.address().port;assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`)).status,503);
+  await assert.rejects(reservePocketPort(port),error=>error.code==='EADDRINUSE');
+  app=createPocketServer({stateDir:dir,httpServer:bootstrap});assert.equal(app.server,bootstrap);assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`).then(r=>r.json())).ok,true);
+});
+
+test('duplicate connector startup exits without overwriting existing process metadata',async t=>{
+  const bootstrap=await reservePocketPort(0);t.after(()=>new Promise(resolve=>bootstrap.close(resolve)));
+  const directory=fileURLToPath(new URL('../',import.meta.url)),metadata=join(directory,'.local/remote-info.json');
+  let before;try{before=readFileSync(metadata);}catch{}
+  const outcome=await new Promise(resolve=>execFile(process.execPath,['src/connector.mjs'],{cwd:directory,env:{...process.env,POCKET_PORT:String(bootstrap.address().port),POCKET_NO_OPEN:'1'},windowsHide:true,timeout:8000},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+  assert.equal(outcome.error?.code,1);if(before)assert.ok(readFileSync(metadata).equals(before));
+});
 async function enroll(access, id = 'credential-fixture') { const claim = await access.claim(access.issueTicket().ticket, '테스트 폰'); await access.finishRegistration(claim.pendingToken, { id, fixture: true, challenge: claim.options.challenge }); return claim; }
 
 test('QR is one-use, expires, and cannot grant access before PC approval', async () => {

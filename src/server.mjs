@@ -14,8 +14,12 @@ import { InputErrors } from './input-errors.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const mime = { '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const assets = publicAssets;
+export async function reservePocketPort(port) {
+  const server=http.createServer((req,res)=>{res.writeHead(503,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify({code:'POCKET_STARTING',error:'포켓을 시작하고 있어요. 잠시 뒤 다시 연결하세요.'}));});
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});return server;
+}
 
-export function createPocketServer({ stateDir = join(root, '.local'), store, publicOrigin = process.env.POCKET_PUBLIC_ORIGIN || '', pollMs = 1600, transport = 'sse', credentialProvider, storage, requireChannel = false } = {}) {
+export function createPocketServer({ stateDir = join(root, '.local'), store, publicOrigin = process.env.POCKET_PUBLIC_ORIGIN || '', pollMs = 1600, transport = 'sse', credentialProvider, storage, requireChannel = false, httpServer } = {}) {
   mkdirSync(stateDir, { recursive: true });
   const authFile = join(stateDir, 'auth.json');
   const access = new AccessControl({ file: authFile, origin: publicOrigin || 'http://localhost', credentials: credentialProvider, storage });
@@ -55,7 +59,7 @@ export function createPocketServer({ stateDir = join(root, '.local'), store, pub
     if (!origin) return true;
     return origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}` || (publicOrigin && origin === new URL(publicOrigin).origin);
   }
-  const server = http.createServer(async (req, res) => {
+  const server = httpServer || http.createServer();server.removeAllListeners('request');server.on('request',async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
