@@ -15,7 +15,7 @@ const root = fileURLToPath(new URL('../', import.meta.url)), localDir = join(roo
 const port = Number(process.env.POCKET_PORT || 4317), verify = process.argv.includes('--verify');
 let app, relay, desktop, stopping = false, origin;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-function record(status) { writeFileSync(join(localDir, 'remote-info.json'), JSON.stringify({ url: origin, status, processId: process.pid, updatedAt: new Date().toISOString() }, null, 2)); }
+function record(status) { writeFileSync(join(localDir, 'remote-info.json'), JSON.stringify({ url: origin, status, processId: process.pid, instance:app?.instance||null, updatedAt: new Date().toISOString() }, null, 2)); }
 async function listen(next) { await new Promise((resolve, reject) => { next.server.once('error', reject); next.server.listen(port, '127.0.0.1', resolve); }); }
 async function health() {
   let lastError;

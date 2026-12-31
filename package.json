@@ -1,6 +1,6 @@
 {
   "name": "agent-pocket",
-  "version": "0.1.0",
+  "version": "0.2.0-alpha.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
   },
   "overrides": {
     "miniflare": {
-      "ws": "8.23.2"
+      "ws": "8.23.4"
     }
   }
 }

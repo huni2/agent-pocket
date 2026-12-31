@@ -89,6 +89,8 @@ test('HTTP enforces local-only approval, scoped viewer/controller permissions, s
   const unchanged = await fetch(base + '/api/state', { headers: { Cookie: phoneCookie, 'If-None-Match': etag } }); assert.equal(unchanged.status, 304);
   const deniedInput = await request(`/api/sessions/${room.id}/input`, { cookie: phoneCookie, method: 'POST', body: { type: 'key', key: 'enter', revision: room.revision } });
   assert.equal(deniedInput.status, 403); const failure = await deniedInput.json(); assert.equal(failure.code, 'INPUT_PERMISSION'); assert.ok(failure.reference);
+  assert.equal((await request(`/api/sessions/${room.id}/receipt?id=11111111-1111-4111-8111-111111111111`,{cookie:phoneCookie})).status,403);
+  assert.equal((await request(`/api/sessions/${room.id}/receipt`,{cookie:phoneCookie,method:'POST',body:{requestId:'11111111-1111-4111-8111-111111111111',confirmed:true,revision:room.revision}})).status,403);
   assert.equal(app.inputErrors.items.at(-1).sessionId, room.id);
   assert.ok(!JSON.stringify(app.inputErrors.items).includes('revision'));
   assert.equal((await request('/api/processes', { cookie: phoneCookie })).status, 403); assert.equal((await request('/api/status', { adminRequest: true, cookie: phoneCookie })).status, 401);

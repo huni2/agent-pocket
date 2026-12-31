@@ -1,19 +1,58 @@
 import { takePairingTicket } from './pairing.js?v=2';
-import { pocketFetch, hasNotebookTrust, pinNotebookKey } from './secure.js';
+import { pocketFetch, hasNotebookTrust, pinNotebookKey, saveDraftState, loadDraftState, clearDraftState } from './secure.js';
 const $ = selector => document.querySelector(selector);
 const node = (tag, className, text) => { const el = document.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
 let sessions = [], selectedId = null, filter = 'all', events, pending = false, connected = false, renderedRevision = '', noticeTimers;
 let lastChoices = new Map();
+let renderedChoiceKey='';
 const inputFeedback = new Map();
+const drafts = new Map(),draftVersions=new Map(); let draftRoomId = null;
+function saveCurrentDraft() { if (draftRoomId) { const text=$('#message').value;if(drafts.get(draftRoomId)!==text||!draftVersions.has(draftRoomId))draftVersions.set(draftRoomId,crypto.randomUUID());drafts.set(draftRoomId,text); } }
+const draftStatus=node('p','draft-status','');draftStatus.id='draft-status';draftStatus.setAttribute('role','status');$('#message-form').after(draftStatus);
+let draftWrite=Promise.resolve(),draftWriteVersion=0,persistedDraftSnapshot='',draftRestoreError=false;
+const resetDrafts=node('button','text-btn','복구되지 않는 초안만 삭제');resetDrafts.id='reset-local-drafts';resetDrafts.type='button';resetDrafts.hidden=true;draftStatus.after(resetDrafts);
+resetDrafts.onclick=async()=>{if(!confirm('복구되지 않는 저장 초안만 삭제할까요? 지금 작성 중인 내용과 패스키·노트북 등록은 유지됩니다.'))return;try{await clearDraftState();draftRestoreError=false;persistedDraftSnapshot='';resetDrafts.hidden=true;await persistDrafts();}catch{draftStatus.textContent='초안을 초기화하지 못했습니다. 사이트 저장 권한을 확인하세요.';}};
+function persistDrafts(){
+  if(draftRestoreError){const blocked=Promise.reject(new Error('기존 초안 복구를 먼저 확인하세요.'));blocked.catch(()=>{});return blocked;}
+  saveCurrentDraft();const state={v:1,drafts:[...drafts].filter(([,text])=>text).slice(0,12).map(([id,text])=>[id,text,draftVersions.get(id)]),selectedId,chatOpen:$('#app').classList.contains('chat-open')},snapshot=JSON.stringify(state);
+  if(snapshot===persistedDraftSnapshot)return draftWrite;persistedDraftSnapshot=snapshot;const version=++draftWriteVersion;draftStatus.textContent='초안 저장 중…';
+  draftWrite=saveDraftState(state).then(()=>{if(version===draftWriteVersion)draftStatus.textContent='초안 암호화 저장됨 · 이 기기에서 복원';}).catch(error=>{if(version===draftWriteVersion){persistedDraftSnapshot='';draftStatus.textContent='초안을 저장하지 못했어요. 앱을 닫기 전에 내용을 확인하세요.';}throw error;});
+  draftWrite.catch(()=>{});return draftWrite;
+}
+async function restoreDrafts(){try{const saved=await loadDraftState();if(!saved)return;if(!Array.isArray(saved.drafts)||(saved.v!==undefined&&saved.v!==1))throw new Error('Unsupported draft state');for(const entry of saved.drafts.slice(0,12))if(Array.isArray(entry)&&typeof entry[0]==='string'&&entry[0].length<=64&&typeof entry[1]==='string'&&!drafts.has(entry[0])){drafts.set(entry[0],entry[1].slice(0,8000));draftVersions.set(entry[0],typeof entry[2]==='string'&&/^[a-f0-9-]{36}$/i.test(entry[2])?entry[2]:crypto.randomUUID());}if(!selectedId&&typeof saved.selectedId==='string'&&saved.selectedId.length<=64)selectedId=saved.selectedId;if(saved.chatOpen===true&&selectedId)$('#app').classList.add('chat-open');}catch{draftRestoreError=true;resetDrafts.hidden=false;draftStatus.textContent='저장된 초안을 불러오지 못했습니다. 자동으로 덮어쓰지 않았어요.';}}
+const uncertainInputs=new Map(), receiptChecks=new Set(), receiptCheckedAt=new Map();
+try { const saved=JSON.parse(localStorage.getItem('pocket-pending-inputs')||'[]'); if(Array.isArray(saved)) for(const item of saved.slice(0,12)) if(typeof item.id==='string' && typeof item.requestId==='string' && /^[a-f0-9-]{36}$/i.test(item.requestId)) uncertainInputs.set(item.id,{requestId:item.requestId,type:item.type,draftVersion:item.draftVersion,status:'unknown'}); } catch {}
+function persistReceipts(){try{localStorage.setItem('pocket-pending-inputs',JSON.stringify([...uncertainInputs].map(([id,item])=>({id,requestId:item.requestId,type:item.type,draftVersion:item.draftVersion,status:item.status}))));}catch{}}
+function markDelivered(id){const item=uncertainInputs.get(id);if(item?.type==='message'&&item.draftVersion)item.status='delivered';else uncertainInputs.delete(id);persistReceipts();}
+function recoverReceipts(){if(!pending && permissions.role==='controller')for(const [id,item] of uncertainInputs)if(item.status!=='delivered'&&Date.now()-(receiptCheckedAt.get(id)||0)>5000)void checkReceipt(id);}
+const receiptButton=node('button','text-btn receipt-check','전송 결과 확인'); receiptButton.id='input-receipt-check'; receiptButton.type='button'; receiptButton.hidden=true; $('#send-status').after(receiptButton);
+async function checkReceipt(id){
+  const item=uncertainInputs.get(id); if(!item || receiptChecks.has(id)) return item?.status;
+  receiptChecks.add(id); receiptCheckedAt.set(id,Date.now());
+  try { const result=await api(`/sessions/${id}/receipt?id=${encodeURIComponent(item.requestId)}`); if(uncertainInputs.get(id)!==item) return; if(!['delivered','rejected','processing','unknown'].includes(result.status))throw new Error('Invalid delivery receipt'); if(item.status!=='delivered')item.status=result.status;
+    if(item.status==='rejected'){uncertainInputs.delete(id);showInputFeedback(id,'입력이 거절되어 전달되지 않았어요. 최신 화면을 확인한 뒤 다시 보내세요.');}
+    else showInputFeedback(id,item.status==='delivered'?'전달 기록을 확인했어요. 같은 입력을 다시 보내지 마세요.':'입력 결과를 확인 중입니다. 실제 터미널 원문을 확인해 주세요.');
+    persistReceipts(); return item.status;
+  } catch { return 'unknown'; } finally {receiptChecks.delete(id);renderChat();}
+}
+receiptButton.onclick=async()=>{
+  const id=selectedId,item=uncertainInputs.get(id),s=selected(); if(!item||!s) return;
+  if(!item.reviewed){ const raw=document.querySelector('.raw-screen'); if(raw){raw.open=true;raw.scrollIntoView?.({block:'nearest'});} item.reviewed=true; await checkReceipt(id); renderChat(); return; }
+  if(!confirm('이미 실행된 입력이 있을 수 있습니다. 실제 터미널 화면에서 결과를 확인했나요? 입력은 자동 재전송하지 않습니다.')) return;
+  try { await api(`/sessions/${id}/receipt`,{method:'POST',body:{requestId:item.requestId,confirmed:true,revision:s.revision}});
+    if(item.type==='message' && (item.draftVersion?draftVersions.get(id)===item.draftVersion:item.text!==undefined&&drafts.get(id)===item.text)){const oldText=drafts.get(id);drafts.delete(id);draftVersions.delete(id);if(draftRoomId===id && $('#message').value===oldText) $('#message').value='';}
+    await persistDrafts();uncertainInputs.delete(id);persistReceipts();showInputFeedback(id,'확인했어요. 새로 보낼 내용만 입력해 주세요.');acceptState(await api('/state'));
+  }catch(error){showInputFeedback(id,'',error.message);}finally{renderChat();}
+};
 function showInputFeedback(id, status = '', error = '') { inputFeedback.set(id, { status, error }); if (selectedId === id) { $('#send-status').textContent = status; $('#send-error').textContent = error; $('#send-error').hidden = !error; } }
 let pollTimer, syncGeneration = 0, pollETag = '', starting;
 let permissions = { role: 'viewer', canLaunch: false, projects: [] }, enrollmentTicket, enrollmentTimer;
 let permissionSignature = '', acknowledgedRevision = '', ackPending = false;
 let projectRootsSignature = '', folderGeneration = 0, folderState, enrollmentOptions, authenticating = false;
 let installPrompt, stagingEnrollment;
-try { const saved = JSON.parse(sessionStorage.getItem('pocket-update-state') || 'null'); if (saved) { if (typeof saved.draft === 'string') $('#message').value = saved.draft.slice(0, 8000); if (typeof saved.selectedId === 'string') selectedId = saved.selectedId; if (saved.chatOpen) $('#app').classList.add('chat-open'); sessionStorage.removeItem('pocket-update-state'); } } catch {}
+try { const saved = JSON.parse(sessionStorage.getItem('pocket-update-state') || 'null'); if (saved) { if (typeof saved.draft === 'string') $('#message').value = saved.draft.slice(0, 8000); if (typeof saved.selectedId === 'string') { selectedId = saved.selectedId; draftRoomId = selectedId; drafts.set(selectedId, $('#message').value); } if (Array.isArray(saved.drafts)) for (const entry of saved.drafts.slice(0,12)) if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'string') drafts.set(entry[0],entry[1].slice(0,8000)); if (saved.chatOpen) $('#app').classList.add('chat-open'); sessionStorage.removeItem('pocket-update-state'); } } catch {}
 window.pocketUpdateContext = () => ({ busy: pending || authenticating || Boolean(starting) || Boolean(enrollmentTicket) || Boolean(stagingEnrollment) || $('#connect-dialog').open || (!$('#pair-screen').hidden && (!$('#enrollment-note').hidden || !$('#pair-form').hidden)) });
-window.pocketBeforeUpdate = () => { if (window.pocketUpdateContext().busy) return false; try { sessionStorage.setItem('pocket-update-state', JSON.stringify({ draft: $('#message').value, selectedId, chatOpen: $('#app').classList.contains('chat-open') })); return true; } catch { return false; } };
+window.pocketBeforeUpdate = async () => { if (window.pocketUpdateContext().busy) return false; try {await persistDrafts();let observed;do{observed=draftWrite;await observed;}while(observed!==draftWrite);return true;}catch{return false;} };
 const installed = () => window.matchMedia('(display-mode: standalone), (display-mode: minimal-ui), (display-mode: fullscreen)').matches || window.navigator.standalone === true;
 function showInstall() { stopSync(); for (const id of ['boot-screen', 'pair-screen', 'offline-screen', 'app']) $('#' + id).hidden = true; $('#install-screen').hidden = false; }
 async function stageEnrollment() {
@@ -53,6 +92,7 @@ function beginPolling() {
         acceptState(data);
       }
       if (!connected) connection(true);
+      recoverReceipts();
       void acknowledgePermissions(permissions.revision);
     } catch { if (generation === syncGeneration) { connection(false); failed = true; } }
     if (generation === syncGeneration) pollTimer = setTimeout(poll, failed ? 5000 : document.hidden ? 6000 : 1800);
@@ -84,7 +124,9 @@ function acceptState(data) {
   $('#welcome-add').textContent = '새 작업 시작하기 ＋';
   const rootsSignature = JSON.stringify([permissions.projects, permissions.canLaunch, permissions.allowSubfolders]);
   if (projectRootsSignature !== rootsSignature) { projectRootsSignature = rootsSignature; $('#project-root').replaceChildren(...permissions.projects.map(path => { const option = node('option'); option.value = path; option.textContent = path; return option; })); $('#project-path').value = ''; folderState = null; if ($('#connect-dialog').open) void prepareLaunch(); }
-  sessions = data.sessions; $('#machine-name').textContent = data.machine;
+  saveCurrentDraft(); sessions = data.sessions; $('#machine-name').textContent = data.machine;
+  let removedDrafts=false;for (const id of drafts.keys()) if (!sessions.some(s=>s.id===id)){drafts.delete(id);draftVersions.delete(id);removedDrafts=true;}
+  for(const id of uncertainInputs.keys()) if(!sessions.some(s=>s.id===id)){uncertainInputs.delete(id);persistReceipts();}
   for (const s of sessions) {
     const previous = lastChoices.get(s.id);
     const next = JSON.stringify(s.choices.map(c => c.label));
@@ -96,31 +138,36 @@ function acceptState(data) {
   }
   if (selectedId && !selected()) { selectedId = null; $('#app').classList.remove('chat-open'); }
   renderRooms(); renderChat();
+  if(removedDrafts)void persistDrafts();
+  recoverReceipts();
   void acknowledgePermissions(permissions.revision);
 }
 function renderRooms() {
   $('#room-count').textContent = sessions.length;
   $('#waiting-count').textContent = sessions.filter(s => s.choices.length && s.online).length;
-  const root = $('#rooms'); root.replaceChildren();
+  const root = $('#rooms'), existing = new Map([...root.querySelectorAll('button[data-room-id]')].map(button=>[button.dataset.roomId,button]));
   const visible = sessions.filter(s => filter === 'all' || (s.choices.length && s.online));
+  for (const child of [...root.children]) if (!child.dataset.roomId || !visible.some(s=>s.id===child.dataset.roomId)) child.remove();
   if (!visible.length) root.append(node('p', 'rooms-empty', filter === 'waiting' ? '지금은 응답이 필요한 작업이 없어요.' : '아직 공유된 대화방이 없어요.\n노트북 관리 화면에서 기존 작업을 공유하거나 새 작업 권한을 허용하세요.'));
   for (const s of visible) {
-    const button = node('button', `room ${s.id === selectedId ? 'active' : ''}`); button.append(avatar(s.agent));
+    const button = existing.get(s.id) || node('button'); button.dataset.roomId=s.id; button.className=`room ${s.id === selectedId ? 'active' : ''}`; button.setAttribute('aria-pressed',String(s.id===selectedId)); button.replaceChildren(avatar(s.agent));
     const main = node('div', 'room-main'), top = node('div', 'room-top');
     top.append(node('span', 'room-name', s.name), node('span', 'room-time', time(s.updatedAt)));
     main.append(top, node('span', 'room-preview', s.messages.at(-1)?.text?.split('\n').filter(Boolean).at(-1) || '메시지를 보내 작업을 시작하세요.'));
     if (s.choices.length && s.online) main.append(node('span', 'room-tag', '응답이 필요해요'));
     else if (!s.online) main.append(node('span', 'room-tag', '연결 확인 필요'));
-    button.append(main); button.onclick = () => { selectedId = s.id; renderedRevision = ''; $('#app').classList.add('chat-open'); renderRooms(); renderChat(); };
-    root.append(button);
+    button.append(main); button.onclick = () => { saveCurrentDraft(); selectedId = s.id; renderedRevision = ''; $('#app').classList.add('chat-open'); renderRooms(); renderChat(); button.focus(); void persistDrafts(); };
+    const index=visible.indexOf(s); if (root.children[index]!==button) root.insertBefore(button,root.children[index]||null);
   }
 }
 function renderChat() {
   const s = selected(); $('#welcome').hidden = Boolean(s); $('#chat').hidden = !s;
-  if (!s) return;
-  const feedback = inputFeedback.get(s.id) || {}; $('#send-status').textContent = feedback.status || ''; $('#send-error').textContent = feedback.error || ''; $('#send-error').hidden = !feedback.error;
+  if (!s) { receiptButton.hidden=true; if (draftRoomId) { draftRoomId=null; $('#message').value=''; } return; }
+  if (draftRoomId!==s.id) { saveCurrentDraft(); draftRoomId=s.id; $('#message').value=drafts.get(s.id)||''; $('#message').style.height='auto'; }
+  const feedback = inputFeedback.get(s.id) || {}; $('#send-status').textContent = feedback.status || (s.inputPending?'이전 입력 결과를 기다리고 있어요. 응답이 없으면 터미널 원문을 확인하세요.':''); $('#send-error').textContent = feedback.error || ''; $('#send-error').hidden = !feedback.error;
   $('#chat-name').textContent = s.name;
-  $('#chat-status').textContent = `${s.agent === 'claude' ? 'Claude Code' : 'Codex'} · PID ${s.pid} · ${s.online ? (s.choices.length ? '응답 기다리는 중' : '터미널 연결됨') : '연결 끊김'}`;
+  const delivery=uncertainInputs.get(s.id),terminalStatus=!s.online?'터미널 연결 확인 필요':delivery?(delivery.status==='pending'?'입력 전달 중':delivery.status==='delivered'?'전달됨 · 원문 확인':'전송 결과 확인 필요'):s.inputPending?'입력 전달됨 · 화면 갱신 대기':s.choices.length?'응답 기다리는 중':'터미널 연결됨';
+  $('#chat-status').textContent = `${s.agent === 'claude' ? 'Claude Code' : 'Codex'} · PID ${s.pid} · ${terminalStatus}`;
   $('#chat-avatar').className = `avatar ${s.agent === 'claude' ? 'claude' : ''}`; $('#chat-avatar').textContent = s.agent === 'claude' ? '✳' : '⌘';
   const key = `${s.id}:${s.revision}:${s.messages.length}:${s.online}`;
   if (key !== renderedRevision) {
@@ -139,7 +186,8 @@ function renderChat() {
     if (follow) root.scrollTop = root.scrollHeight;
     renderedRevision = key;
   }
-  const choices = $('#choices'); choices.replaceChildren();
+  const choices = $('#choices'),choiceKey=JSON.stringify([s.id,s.revision,s.choices]);
+  if(choiceKey!==renderedChoiceKey){ renderedChoiceKey=choiceKey; choices.replaceChildren();
   if (s.choices.length) {
     choices.append(node('div', 'choices-heading', '터미널에서 응답을 기다리고 있어요'));
     for (const c of s.choices) {
@@ -149,28 +197,41 @@ function renderChat() {
       if (c.kind === 'other') copy.append(node('small', 'choice-description', '직접 입력 옵션 · 선택 후 터미널의 입력 안내를 확인하세요'));
       button.append(node('span', 'choice-num', String(c.number)), copy);
       button.setAttribute('aria-label', `${c.number}. ${c.label}${c.kind === 'other' ? ' · 직접 입력 옵션 선택' : ''}`);
-      button.disabled = permissions.role !== 'controller' || pending || s.inputPending || !s.online || !connected;
-      button.onclick = () => sendInput({ type: 'choice', number: c.number }, { id: s.id, revision: s.revision }); choices.append(button);
+      button.disabled = permissions.role !== 'controller' || pending || uncertainInputs.has(s.id) || s.inputPending || !s.online || !connected;
+      button.onclick = async () => {if(await sendInput({ type: 'choice', number: c.number }, { id: s.id, revision: s.revision }) && c.kind==='other' && selectedId===s.id) $('#message').focus();}; choices.append(button);
     }
   }
+  }
+  for(const button of choices.querySelectorAll('button'))button.disabled=permissions.role!=='controller'||pending||uncertainInputs.has(s.id)||s.inputPending||!s.online||!connected;
   $('#offline-note').hidden = s.online && connected;
-  $('#offline-note').textContent = !connected ? '노트북과 다시 연결하고 있어요. 연결되면 전송할 수 있습니다.' : `연결을 확인하세요. ${s.error || ''}`;
+  $('#offline-note').textContent = !connected ? '노트북과 다시 연결하고 있어요. 입력은 자동 재전송하지 않습니다.' : `이 터미널을 읽을 수 없습니다. ${permissions.canLaunch?'새 작업에서 허용된 폴더로 다시 시작할 수 있어요.':'노트북에서 실행 상태와 공유 권한을 확인하세요.'} 기존 명령은 자동 복구되지 않습니다. ${s.error || ''}`;
   $('#message').disabled = permissions.role !== 'controller';
   $('#message').placeholder = permissions.role === 'controller' ? '에이전트에게 메시지 보내기…' : '보기 전용입니다. 노트북에서 제어 권한을 허용하세요.';
   $('#detach-room').disabled = permissions.role !== 'controller';
-  $('#send').disabled = permissions.role !== 'controller' || pending || s.inputPending || !s.online || !connected;
-  for (const button of document.querySelectorAll('[data-key]')) button.disabled = permissions.role !== 'controller' || pending || !s.online || !connected;
+  $('#send').disabled = permissions.role !== 'controller' || pending || uncertainInputs.has(s.id) || s.inputPending || !s.online || !connected;
+  for (const button of document.querySelectorAll('[data-key]')) button.disabled = permissions.role !== 'controller' || pending || uncertainInputs.has(s.id) || !s.online || !connected;
+  const receipt=uncertainInputs.get(s.id); receiptButton.hidden=!receipt; receiptButton.disabled=pending||!connected||!s.online||permissions.role!=='controller'||receiptChecks.has(s.id);
+  receiptButton.textContent=receipt?.reviewed?'화면을 확인했어요 · 입력 재개':'전송 결과 · 터미널 원문 확인';
 }
 async function sendInput(input, context = {}) {
-  const s = sessions.find(s => s.id === (context.id || selectedId)); if (!s || pending || !connected || (s.inputPending && input.type !== 'key')) return false;
+  const s = sessions.find(s => s.id === (context.id || selectedId)); if (!s || pending || uncertainInputs.has(s.id) || !connected || (s.inputPending && input.type !== 'key')) return false;
+  const requestId=crypto.randomUUID(); uncertainInputs.set(s.id,{requestId,type:input.type,text:input.text,draftVersion:input.type==='message'&&drafts.get(s.id)===input.text?draftVersions.get(s.id):undefined,status:'pending'});persistReceipts();
   pending = true; showInputFeedback(s.id, '터미널에 전달하고 있어요…'); renderChat();
   try {
-    await api(`/sessions/${s.id}/input`, { method: 'POST', body: { ...input, revision: context.revision || s.revision } });
+    await api(`/sessions/${s.id}/input`, { method: 'POST', body: { ...input, requestId, revision: context.revision || s.revision } });
+    markDelivered(s.id);
     const choice = input.type === 'choice' && s.choices.find(c => c.number === input.number);
     showInputFeedback(s.id, choice?.kind === 'other' ? '직접 입력 옵션을 전달했어요. 최신 터미널 화면에서 입력 칸을 확인한 뒤 아래에 답변을 적어 보내세요.' : '터미널 입력을 전달했어요. 응답을 기다리고 있습니다.');
     try { acceptState(await api('/state')); } catch { showInputFeedback(s.id, '입력은 전달됐어요. 화면 연결을 다시 확인하고 있습니다. 같은 메시지를 반복 전송하지 마세요.'); }
     return true;
   } catch (error) {
+    if(!error.status || error.status>=500 || error.code==='INPUT_UNCERTAIN') {
+      const item=uncertainInputs.get(s.id); if(item)item.status='unknown';persistReceipts();
+      const result=await checkReceipt(s.id); if(result==='delivered'){markDelivered(s.id);return true;} if(result==='rejected')return false;
+      showInputFeedback(s.id,'','도착 여부를 확인하지 못했어요. 중복 전송하지 말고 전송 결과와 터미널 원문을 확인하세요.');
+      return false;
+    }
+    uncertainInputs.delete(s.id);persistReceipts();
     const detail = error.message.replace('STALE_SCREEN:', '') + (error.code ? ` [${error.code}${error.reference ? ' · ' + error.reference : ''}]` : '');
     showInputFeedback(s.id, '', detail); toast(detail);
     try { await api(`/sessions/${s.id}/refresh`, { method: 'POST' }); acceptState(await api('/state')); } catch {}
@@ -233,11 +294,11 @@ async function restoreEnrollment() {
   } catch { enrollmentTimer = setTimeout(restoreEnrollment, 4000); }
 }
 for (const b of document.querySelectorAll('[data-filter]')) b.onclick = () => { filter = b.dataset.filter; for (const x of document.querySelectorAll('[data-filter]')) x.classList.toggle('active', x === b); renderRooms(); };
-$('#back').onclick = () => $('#app').classList.remove('chat-open');
+$('#back').onclick = () => {$('#app').classList.remove('chat-open');void persistDrafts();};
 $('#refresh-room').onclick = async () => { try { await api(`/sessions/${selectedId}/refresh`, { method: 'POST' }); acceptState(await api('/state')); } catch (e) { toast(e.message); } };
 $('#detach-room').onclick = async () => { if (!confirm('이 대화방 연결을 해제할까요? 실행 중인 에이전트는 종료하지 않습니다.')) return; try { await api(`/sessions/${selectedId}`, { method: 'DELETE' }); acceptState(await api('/state')); } catch (e) { toast(e.message); } };
-$('#message-form').onsubmit = async event => { event.preventDefault(); const text = $('#message').value; if (!text.trim()) return; if (await sendInput({ type: 'message', text })) { $('#message').value = ''; $('#message').style.height = 'auto'; } };
-$('#message').oninput = () => { $('#message').style.height = 'auto'; $('#message').style.height = `${Math.min($('#message').scrollHeight, 140)}px`; };
+$('#message-form').onsubmit = async event => { event.preventDefault(); const text=$('#message').value,id=draftRoomId;if(!id||!text.trim())return;saveCurrentDraft();const version=draftVersions.get(id);if(await sendInput({type:'message',text},{id})){if(draftVersions.get(id)===version){drafts.delete(id);draftVersions.delete(id);if(draftRoomId===id&&$('#message').value===text){$('#message').value='';$('#message').style.height='auto';}}try{await persistDrafts();const receipt=uncertainInputs.get(id);if(receipt?.status==='delivered'&&receipt.draftVersion===version){uncertainInputs.delete(id);persistReceipts();}}catch{showInputFeedback(id,'전달은 확인됐지만 초안 정리를 저장하지 못했습니다. 같은 입력을 다시 보내지 마세요.');}renderChat();} };
+$('#message').oninput = () => { saveCurrentDraft(); void persistDrafts(); $('#message').style.height = 'auto'; $('#message').style.height = `${Math.min($('#message').scrollHeight, 140)}px`; };
 $('#message').onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !matchMedia('(pointer: coarse)').matches) { event.preventDefault(); $('#message-form').requestSubmit(); } };
 $('#keys-toggle').onclick = () => {
   const keys = $('#terminal-keys'); keys.hidden = !keys.hidden;
@@ -289,4 +350,4 @@ async function handlePairingLink() {
   return true;
 }
 window.addEventListener('hashchange', async () => { if (!await handlePairingLink()) start(); });
-handlePairingLink().then(handled => { if (!handled) start(); });
+handlePairingLink().then(async handled => {await restoreDrafts();if(!handled)start();});

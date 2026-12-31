@@ -4,3 +4,5 @@
 :root .choice-copy{display:flex;flex-direction:column;gap:4px;min-width:0;text-align:left;overflow-wrap:anywhere}
 :root .choice-description{display:block;color:var(--muted);font-size:12px;line-height:1.5;white-space:pre-wrap;font-weight:400}
 :root .terminal-key-help{flex-basis:100%;margin:0 0 6px;font-size:12px;line-height:1.6;color:var(--muted)}
+.receipt-check{display:block;min-height:44px;padding:10px 4px;font-size:13px;line-height:1.6}
+.draft-status{margin:5px 0;font-size:12px;color:var(--ink);line-height:1.6}

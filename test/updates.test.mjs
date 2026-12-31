@@ -5,6 +5,13 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const code = readFileSync(new URL('../public/update.js', import.meta.url), 'utf8');
 const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+
+test('failed asynchronous draft preservation prevents an update and keeps the current screen',async t=>{
+  const dom=new JSDOM(html,{url:'https://phone.example.com/',runScripts:'outside-only'});t.after(()=>dom.window.close());const w=dom.window;let htmlRequests=0;
+  w.AbortSignal=AbortSignal;w.pocketUpdateContext=()=>({busy:false});w.pocketBeforeUpdate=async()=>{throw new Error('draft storage denied');};
+  w.fetch=async path=>{if(path==='/version.json')return Response.json({version:'e'.repeat(16)});htmlRequests++;return new Response('unused');};w.eval(code);await tick();await w.pocketUpdater.apply();
+  assert.equal(htmlRequests,0);assert.match(w.document.querySelector('#update-message').textContent,/현재 화면과 입력 내용은 유지/);assert.equal(w.document.querySelector('#apply-update').disabled,false);
+});
 test('new release is detected automatically; update waits for in-flight work and preserves state before reload', async t => {
   const console = new VirtualConsole(); let navigations = 0;
   console.on('jsdomError', error => { if (/navigation/.test(error.message)) navigations++; else throw error; });

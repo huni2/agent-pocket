@@ -111,8 +111,10 @@ export function createPocketServer({ stateDir = join(root, '.local'), store, pub
       if (req.method === 'POST' && path === '/api/projects/list') return json(res, 200, listProjects(access, currentDevice, (await body(req)).path));
       if (req.method === 'POST' && path === '/api/projects/create') { const input = await body(req); return json(res, 200, createProject(access, currentDevice, input.parent, input.name)); }
       if (req.method === 'POST' && path === '/api/sessions/launch') { const input = await body(req); const cwd = access.allowLaunch(currentDevice, input.cwd); const result = await sessions.launch({ ...input, cwd }); access.addSession(currentDevice, result.id); return json(res, 200, result); }
-      const match = path.match(/^\/api\/sessions\/([a-f0-9-]+)(\/input|\/refresh)?$/);
-      if (match && req.method === 'POST' && match[2] === '/input') { access.allow(currentDevice, match[1], true); return json(res, 200, await sessions.input(match[1], await body(req))); }
+      const match = path.match(/^\/api\/sessions\/([a-f0-9-]+)(\/input|\/refresh|\/receipt)?$/);
+      if (match && req.method==='GET' && match[2]==='/receipt') { access.allow(currentDevice,match[1],true); return json(res,200,sessions.receipt(match[1],url.searchParams.get('id'))); }
+      if (match && req.method==='POST' && match[2]==='/receipt') { access.allow(currentDevice,match[1],true); return json(res,200,await sessions.acknowledgeReceipt(match[1],await body(req),{authorize:()=>access.allow(access.device(currentToken),match[1],true)})); }
+      if (match && req.method === 'POST' && match[2] === '/input') { access.allow(currentDevice, match[1], true); const input=await body(req); if(requireChannel && (typeof input.requestId!=='string'||!/^[a-f0-9-]{36}$/i.test(input.requestId)))throw Object.assign(new Error('전송 보호 기능이 갱신됐습니다. 앱을 업데이트한 뒤 다시 보내세요.'),{status:428,code:'CLIENT_UPDATE_REQUIRED'});return json(res, 200, await sessions.input(match[1], input,{authorize:()=>access.allow(access.device(currentToken),match[1],true)})); }
       if (match && req.method === 'POST' && match[2] === '/refresh') { access.allow(currentDevice, match[1]); return json(res, 200, await sessions.refresh(match[1])); }
       if (match && req.method === 'DELETE' && !match[2]) { access.allow(currentDevice, match[1], true); await sessions.detach(match[1]); return json(res, 200, { ok: true }); }
       json(res, 404, { error: '요청한 경로를 찾지 못했습니다.' });

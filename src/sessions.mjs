@@ -11,7 +11,7 @@ export class SessionStore {
     this.sessions = new Map(); this.locks = new Map(); this.onChange = () => {};
     if (stateFile && existsSync(stateFile)) {
       const saved = storage ? storage.read(stateFile) : JSON.parse(readFileSync(stateFile, 'utf8'));
-      for (const s of saved.sessions || []) this.sessions.set(s.id, { ...s, choices: s.inputPending ? [] : parseChoices(s.screen || ''), online: false, error: '재연결 확인 중' });
+      for (const s of saved.sessions || []) this.sessions.set(s.id, { ...s, inputReceipts:(s.inputReceipts||[]).map(item=>item.status==='processing'?{...item,status:'unknown'}:item), choices: s.inputPending ? [] : parseChoices(s.screen || ''), online: false, error: '재연결 확인 중' });
     }
   }
   save() {
@@ -22,7 +22,25 @@ export class SessionStore {
     }
     this.onChange();
   }
-  public(s) { const { identity, ...view } = s; return view; }
+  public(s) { const { identity, inputReceipts, ...view } = s; return view; }
+  receipt(id, requestId) {
+    const stored=(this.get(id).inputReceipts||[]).find(item=>item.id===requestId);
+    if (!stored) return {id:requestId,status:'unknown'};
+    const {fingerprint,...receipt}=stored; return {...receipt};
+  }
+  async acknowledgeReceipt(id, body, {authorize=()=>{}}={}) {
+    return this.serial(id,async()=>{
+      authorize();
+      const s=this.get(id); let receipt=(s.inputReceipts||[]).find(item=>item.id===body.requestId);
+      if (body.confirmed!==true || typeof body.requestId!=='string' || !/^[a-f0-9-]{36}$/i.test(body.requestId)) throw new Error('확인할 전송 기록이 없습니다.');
+      const snap=await this.native({op:'snapshot',pid:s.pid,identity:s.identity});
+      authorize();
+      if (body.revision!==revision(snap.text)) throw new Error('STALE_SCREEN: 최신 화면을 확인한 뒤 다시 진행하세요.');
+      if (!receipt) { receipt={id:body.requestId,status:'unknown',at:new Date().toISOString()}; s.inputReceipts=[...(s.inputReceipts||[]),receipt].slice(-128); }
+      this.update(s,snap.text); s.inputPending=false; s.choices=parseChoices(s.screen); receipt.acknowledgedAt=new Date().toISOString(); this.save();
+      return this.public(s);
+    });
+  }
   list() { return [...this.sessions.values()].map(s => this.public(s)); }
   get(id) { const s = this.sessions.get(id); if (!s) throw new Error('연결한 대화방이 없습니다.'); return s; }
   async serial(id, work) {
@@ -97,9 +115,19 @@ export class SessionStore {
       return this.public(s);
     });
   }
-  async input(id, body) {
+  async input(id, body, {authorize=()=>{}}={}) {
     return this.serial(id, async () => {
+      authorize();
       const s = this.get(id);
+      const requestId=body.requestId;
+      if (requestId!==undefined && (typeof requestId!=='string' || !/^[a-f0-9-]{36}$/i.test(requestId))) throw new Error('전송 식별자를 확인하세요.');
+      const fingerprint=revision(JSON.stringify([body.type,body.revision,body.text,body.number,body.key]));
+      const previous=requestId && (s.inputReceipts||[]).find(item=>item.id===requestId);
+      if (previous) {
+        if (previous.fingerprint!==fingerprint) throw Object.assign(new Error('같은 전송 번호로 다른 입력을 보낼 수 없습니다.'),{status:409,code:'INPUT_ID_CONFLICT'});
+        if (previous.status==='delivered') return {...this.public(s),receipt:this.receipt(id,requestId)};
+        throw Object.assign(new Error('이 입력의 도착 여부를 먼저 확인하세요.'),{status:409,code:'INPUT_UNCERTAIN'});
+      }
       if (!s.online) throw new Error('연결이 끊겼습니다. 다시 연결한 뒤 전송하세요.');
       if (s.inputPending && body.type !== 'key') throw new Error('이전 입력을 전달했습니다. 터미널 화면이 바뀔 때까지 기다려주세요.');
       if (body.revision !== s.revision) throw new Error('STALE_SCREEN: 화면이 바뀌었습니다. 최신 내용을 확인하고 다시 눌러주세요.');
@@ -116,10 +144,18 @@ export class SessionStore {
       } else if (body.type === 'key' && ['enter', 'escape', 'up', 'down', 'tab', 'interrupt'].includes(body.key)) {
         Object.assign(request, { op: 'key', key: body.key }); label = { enter: '선택 확정', escape: '취소 (Esc)', up: '↑', down: '↓', tab: 'Tab', interrupt: '작업 중단 요청 (Ctrl+C)' }[body.key];
       } else throw new Error('지원하지 않는 입력입니다.');
-      await this.native(request);
+      const receipt=requestId ? {id:requestId,fingerprint,status:'processing',at:new Date().toISOString()} : null;
+      if (receipt) { s.inputReceipts=[...(s.inputReceipts||[]),receipt].slice(-128); this.save(); }
+      try { authorize(); await this.native(request); }
+      catch(error) {
+        if (receipt) { receipt.status=error.status===403 || error.message.includes('STALE_SCREEN')?'rejected':'unknown'; if (receipt.status==='unknown') s.inputPending=true; this.save(); }
+        if (receipt?.status==='unknown') throw Object.assign(error,{status:409,code:'INPUT_UNCERTAIN'});
+        throw error;
+      }
+      if (receipt) receipt.status='delivered';
       if (body.type !== 'key') { s.inputPending = true; s.choices = []; }
       s.messages.push({ id: randomUUID(), role: 'user', text: label, at: new Date().toISOString() });
-      s.messages = s.messages.slice(-100); this.save(); return this.public(s);
+      s.messages = s.messages.slice(-100); this.save(); return {...this.public(s),...(receipt?{receipt:this.receipt(id,requestId)}:{})};
     });
   }
   async detach(id) { return this.serial(id, () => { this.get(id); this.sessions.delete(id); this.save(); }); }

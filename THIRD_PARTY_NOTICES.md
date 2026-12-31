@@ -1,6 +1,6 @@
 # Third-party notices
 
-The deployment tool Wrangler is pinned in package-lock.json. Its Miniflare dependency uses the ws 8.23.2 override to include the security fixes identified during the release dependency audit. This is a compatible patch-level override and was exercised by the isolated external relay deployment test. Recheck this override when updating the toolchain.
+The deployment tool Wrangler is pinned in package-lock.json. Its Miniflare dependency uses the ws 8.23.4 override to include the security fixes identified during the release dependency audit. This is a compatible patch-level override. The deployment CLI was exercised with an isolated external relay. Recheck this override and regenerate the lockfile when updating the toolchain.
 
 `public/webauthn.js` is the unmodified browser bundle of `@simplewebauthn/browser` 14.2.0, by Matthew Miller, distributed under the MIT license below. Other package dependencies and development dependencies retain their own licenses; install them from the pinned package lock rather than copying their source into a different license.
 

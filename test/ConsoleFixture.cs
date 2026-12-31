@@ -8,6 +8,21 @@ public class ConsoleFixture {
     public static void Main(string[] args) {
         Console.OutputEncoding=new UTF8Encoding(false);
         Console.InputEncoding=new UTF8Encoding(false);
+        if(args.Length>0 && args[0]=="--vt-question") {
+            if(!SetConsoleMode(GetStdHandle(-10),0x0298)) throw new Exception("Unable to enable VT question input");
+            var input=Console.OpenStandardInput(); int current=0;
+            while(true) {
+                Console.Clear();Console.WriteLine("VT_QUESTION_READY");
+                Console.WriteLine((current==0?"> ":"  ")+"1. First choice");Console.WriteLine("    First choice description");
+                Console.WriteLine((current==1?"> ":"  ")+"2. Second choice");
+                Console.WriteLine((current==2?"> ":"  ")+"3. Other (type your own answer)");
+                int b=input.ReadByte();if(b==13)break;
+                if(b==27 && input.ReadByte()==91) { int direction=input.ReadByte();if(direction==66)current=Math.Min(2,current+1);if(direction==65)current=Math.Max(0,current-1); }
+            }
+            Console.Clear();Console.WriteLine("selected:"+(current==2?"other":"wrong"));Console.WriteLine("Type a message:");
+            var data=new MemoryStream();while(true){int b=input.ReadByte();if(b<0||b==13)break;data.WriteByte((byte)b);}
+            Console.WriteLine("received:"+Encoding.UTF8.GetString(data.ToArray()));System.Threading.Thread.Sleep(-1);return;
+        }
         if(args.Length>0 && args[0]=="--vt") {
             if(!SetConsoleMode(GetStdHandle(-10), 0x0208)) throw new Exception("Unable to enable VT input");
             Console.WriteLine("VT_INPUT_READY");

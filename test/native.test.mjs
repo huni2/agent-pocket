@@ -38,3 +38,11 @@ test('Windows VT input mode accepts Korean text through the existing-console bri
   for (let i=0;i<30;i++) { snap = await bridge({ op: 'snapshot', ...p }); if(snap.text.includes('received:기존 터미널 한글 123')) return; await new Promise(r=>setTimeout(r,100)); }
   assert.fail('VT input did not arrive');
 });
+
+test('Windows VT mode: arrow selection reaches numbered Other and accepts Korean free text', {skip:process.platform!=='win32'||!existsSync(fixture),timeout:15000},async t=>{
+  const p=await bridge({op:'launch',executable:fixture,arguments:'--vt-question',cwd:fileURLToPath(new URL('../test-output/',import.meta.url))});t.after(()=>{try{process.kill(p.pid);}catch{}});
+  async function until(check){for(let i=0;i<35;i++){const snap=await bridge({op:'snapshot',...p});if(check(snap.text))return snap;await new Promise(resolve=>setTimeout(resolve,100));}assert.fail('VT menu did not reach the expected state');}
+  let snap=await until(text=>text.includes('3. Other'));assert.equal(parseChoices(snap.text).length,3);assert.equal((await bridge({op:'probe',...p})).inputMode&512,512);
+  await bridge({op:'choice',...p,delta:2,expectedScreen:snap.text});snap=await until(text=>text.includes('selected:other')&&text.includes('Type a message:'));
+  await bridge({op:'write',...p,text:'Other 직접 입력 확인',expectedScreen:snap.text});await until(text=>text.includes('received:Other 직접 입력 확인'));
+});

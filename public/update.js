@@ -25,12 +25,13 @@
   }
   async function apply() {
     if (!available || applying || window.pocketUpdateContext?.().busy !== false) { render(); return; }
-    if (window.pocketBeforeUpdate?.() !== true) { label.textContent = '입력 내용을 보관하지 못했어요. 작성한 메시지를 복사한 뒤 다시 시도해 주세요.'; return; }
     applying = true; render();
     try {
+      if (await window.pocketBeforeUpdate?.() !== true) throw new Error('draft not saved');
       const response = await fetch('/?update=' + available, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
       const html = await response.text();
       if (!response.ok || !html.includes('data-app-version="' + available + '"')) throw new Error('release not ready');
+      if (await window.pocketBeforeUpdate?.() !== true) throw new Error('state changed during update');
       sessionStorage.setItem('pocket-updated-to', available);
       window.location.reload();
     } catch { applying = false; render(); label.textContent = '업데이트를 적용하지 못했어요. 현재 화면과 입력 내용은 유지됩니다. 다시 시도해 주세요.'; }
