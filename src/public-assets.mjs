@@ -1,0 +1,3 @@
+export const publicAssets = {
+  '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/pairing.js': 'pairing.js', '/secure.js': 'secure.js', '/channel.js': 'channel.js', '/appearance.js': 'appearance.js', '/update.js': 'update.js', '/version.json': 'version.json', '/webauthn.js': 'webauthn.js', '/style.css': 'style.css', '/ux.css': 'ux.css', '/theme.css': 'theme.css', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/icon-192.png': 'icon-192.png', '/icon-512.png': 'icon-512.png', '/sw.js': 'sw.js', '/connection.html': 'connection.html', '/connection': 'connection.html', '/connection.js': 'connection.js', '/demo.html': 'demo.html', '/demo': 'demo.html', '/demo.js': 'demo.js',
+};

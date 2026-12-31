@@ -1,0 +1,16 @@
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+const root = fileURLToPath(new URL('../public/', import.meta.url));
+const files = ['index.html', 'app.js', 'pairing.js', 'secure.js', 'channel.js', 'appearance.js', 'theme.css', 'demo.html', 'demo.js', 'update.js', 'style.css', 'ux.css', 'sw.js', 'manifest.webmanifest', 'webauthn.js'];
+const normalize = source => source.replace(/data-app-version="[^"]*"/g, 'data-app-version="BUILD"').replace(/\?v=[a-zA-Z0-9._-]+/g, '?v=BUILD').replace(/const APP_VERSION = '[^']*';/, "const APP_VERSION = 'BUILD';");
+const hash = createHash('sha256');
+for (const file of files) hash.update(file + '\n' + normalize(readFileSync(join(root, file), 'utf8')) + '\n');
+const version = hash.digest('hex').slice(0, 16);
+const index = join(root, 'index.html'), worker = join(root, 'sw.js'), metadata = join(root, 'version.json');
+writeFileSync(index, readFileSync(index, 'utf8').replace(/data-app-version="[^"]*"/, `data-app-version="${version}"`).replace(/\?v=[a-zA-Z0-9._-]+/g, '?v=' + version));
+writeFileSync(worker, readFileSync(worker, 'utf8').replace(/const APP_VERSION = '[^']*';/, `const APP_VERSION = '${version}';`));
+const previous = existsSync(metadata) ? JSON.parse(readFileSync(metadata, 'utf8')) : null;
+if (previous?.version !== version) writeFileSync(metadata, JSON.stringify({ version, publishedAt: new Date().toISOString() }));
+console.log('App release: ' + version);
