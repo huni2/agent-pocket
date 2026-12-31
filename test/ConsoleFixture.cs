@@ -8,6 +8,25 @@ public class ConsoleFixture {
     public static void Main(string[] args) {
         Console.OutputEncoding=new UTF8Encoding(false);
         Console.InputEncoding=new UTF8Encoding(false);
+        if(args.Length>0 && args[0]=="--paste-stall") {
+            Console.WriteLine("PASTE_STALL_READY");System.Threading.Thread.Sleep(5000);bool enter=false;
+            while(Console.KeyAvailable)if(Console.ReadKey(true).Key==ConsoleKey.Enter)enter=true;
+            Console.WriteLine(enter?"UNEXPECTED_SUBMIT_ENTER":"NO_SUBMIT_ENTER");System.Threading.Thread.Sleep(-1);return;
+        }
+        if(args.Length>0 && args[0].StartsWith("--paste-burst")) {
+            Console.WriteLine("PASTE_BURST_READY");
+            if(args[0]=="--paste-burst-slow") System.Threading.Thread.Sleep(700);
+            var text=new StringBuilder();var timer=System.Diagnostics.Stopwatch.StartNew();long last=-1000;
+            while(true) {
+                ConsoleKeyInfo key=Console.ReadKey(true);long now=timer.ElapsedMilliseconds;
+                if(key.Key==ConsoleKey.Enter) {
+                    if(now-last<120) { Console.WriteLine("ENTER_AS_NEWLINE");text.Append('\n');last=now;continue; }
+                    Console.WriteLine("received:"+text.ToString());break;
+                }
+                if(key.KeyChar!='\0') {text.Append(key.KeyChar);last=now;}
+            }
+            System.Threading.Thread.Sleep(-1);return;
+        }
         if(args.Length>0 && args[0]=="--vt-question") {
             if(!SetConsoleMode(GetStdHandle(-10),0x0298)) throw new Exception("Unable to enable VT question input");
             var input=Console.OpenStandardInput(); int current=0;

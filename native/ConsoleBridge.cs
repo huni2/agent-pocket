@@ -33,6 +33,7 @@ public class ConsoleBridge {
     [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern IntPtr CreateFileW(string name,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetConsoleScreenBufferInfo(IntPtr handle,out BufferInfo info);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetConsoleMode(IntPtr handle,out uint mode);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetNumberOfConsoleInputEvents(IntPtr handle,out uint count);
     [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool ReadConsoleOutputCharacterW(IntPtr handle,[Out,MarshalAs(UnmanagedType.LPArray,ArraySubType=UnmanagedType.U2)] char[] text,uint length,Coord start,out uint read);
     [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool WriteConsoleInputW(IntPtr handle,InputRecord[] records,uint count,out uint written);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
@@ -85,7 +86,7 @@ public class ConsoleBridge {
             if(multiline) foreach(char c in "\x1b[200~") Key(events,c,0,0);
             foreach(char c in text.Replace("\r\n","\n").Replace('\r','\n')) Key(events,c,0,0);
             if(multiline) foreach(char c in "\x1b[201~") Key(events,c,0,0);
-            Key(events,'\r',13,0);
+            // Submit is a separate input after the paste has been consumed and settled.
         } else if(op=="choice") {
             int delta=Convert.ToInt32(req["delta"]);
             if(Math.Abs(delta)>20) throw new Exception("Invalid choice");
@@ -102,8 +103,25 @@ public class ConsoleBridge {
             else throw new Exception("Unknown key");
         }
         IntPtr h=Open("CONIN$",0xC0000000);
-        try { uint written; Check(WriteConsoleInputW(h,events.ToArray(),(uint)events.Count,out written),"Send input"); if(written!=events.Count) throw new Exception("Only part of the input was delivered"); }
+        try {
+            WriteEvents(h,events);
+            if(op=="write") {
+                var timer=Stopwatch.StartNew();long quietSince=-1;
+                while(true) {
+                    uint pending;Check(GetNumberOfConsoleInputEvents(h,out pending),"Check input consumption");
+                    if(pending==0) {if(quietSince<0)quietSince=timer.ElapsedMilliseconds;if(timer.ElapsedMilliseconds-quietSince>=350)break;}
+                    else quietSince=-1;
+                    if(timer.ElapsedMilliseconds>4000)throw new Exception("Text was queued but submit was not sent: terminal input did not settle. Review the terminal before continuing.");
+                    System.Threading.Thread.Sleep(20);
+                }
+                Validate(req).Dispose();var submit=new List<InputRecord>();Key(submit,'\r',13,0);WriteEvents(h,submit);
+            }
+        }
         finally { CloseHandle(h); }
+    }
+    static void WriteEvents(IntPtr h,List<InputRecord> events) {
+        uint written;Check(WriteConsoleInputW(h,events.ToArray(),(uint)events.Count,out written),"Send input");
+        if(written!=events.Count)throw new Exception("Only part of the input was delivered");
     }
     static object Run(Dictionary<string,object> req) {
         string op=Str(req,"op");

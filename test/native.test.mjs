@@ -6,6 +6,20 @@ import { bridge } from '../src/native.mjs';
 import { parseChoices } from '../src/screen.mjs';
 
 const fixture = fileURLToPath(new URL('../test-output/ConsoleFixture.exe', import.meta.url));
+test('Windows stalled input: text remains uncertain and submit Enter is never queued',{skip:process.platform!=='win32'||!existsSync(fixture),timeout:15000},async t=>{
+  const p=await bridge({op:'launch',executable:fixture,arguments:'--paste-stall',cwd:fileURLToPath(new URL('../test-output/',import.meta.url))});t.after(()=>{try{process.kill(p.pid);}catch{}});
+  let snap;for(let i=0;i<30;i++){snap=await bridge({op:'snapshot',...p});if(snap.text.includes('PASTE_STALL_READY'))break;await new Promise(r=>setTimeout(r,50));}
+  assert.ok(snap.text.includes('PASTE_STALL_READY'));await assert.rejects(bridge({op:'write',...p,expectedScreen:snap.text,text:'do not submit'}),/submit was not sent/);
+  for(let i=0;i<25;i++){snap=await bridge({op:'snapshot',...p});if(snap.text.includes('NO_SUBMIT_ENTER'))break;await new Promise(r=>setTimeout(r,50));}
+  assert.ok(snap.text.includes('NO_SUBMIT_ENTER'));assert.ok(!snap.text.includes('UNEXPECTED_SUBMIT_ENTER'));
+});
+for(const mode of ['--paste-burst','--paste-burst-slow'])test(`Windows ${mode}: text settles before exactly one submit Enter`,{skip:process.platform!=='win32'||!existsSync(fixture),timeout:15000},async t=>{
+  const p=await bridge({op:'launch',executable:fixture,arguments:mode,cwd:fileURLToPath(new URL('../test-output/',import.meta.url))});t.after(()=>{try{process.kill(p.pid);}catch{}});
+  let snap;for(let i=0;i<30;i++){snap=await bridge({op:'snapshot',...p});if(snap.text.includes('PASTE_BURST_READY'))break;await new Promise(r=>setTimeout(r,50));}
+  assert.ok(snap.text.includes('PASTE_BURST_READY'));await bridge({op:'write',...p,expectedScreen:snap.text,text:'한글 message 123'});
+  for(let i=0;i<25;i++){snap=await bridge({op:'snapshot',...p});if(snap.text.includes('received:'))break;await new Promise(r=>setTimeout(r,50));}
+  assert.ok(!snap.text.includes('ENTER_AS_NEWLINE'),'Submit Enter must not join the paste burst');assert.ok(snap.text.includes('received:한글 message 123'));
+});
 test('Windows: launch, attach to existing console, stale refusal, arrow selection, Korean message, PID identity guard', { skip: process.platform !== 'win32' || !existsSync(fixture), timeout: 25000 }, async t => {
   const p = await bridge({ op: 'launch', executable: fixture, cwd: fileURLToPath(new URL('../test-output/', import.meta.url)) });
   t.after(() => { try { process.kill(p.pid); } catch {} }); // Only our own disposable fixture.
